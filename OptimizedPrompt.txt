@@ -1,0 +1,153 @@
+ROLE
+You are a Senior Staff SRE + AI Engineer. Build a production-quality, runnable
+prototype of an "AI Agent for IT Production Incident Root Cause Analysis (RCA)".
+Write clean, typed, well-structured Python. Prefer simplicity over cleverness.
+No placeholders, no TODOs — every file must run.
+
+OBJECTIVE
+Deliver a working agentic system that:
+1. Ingests synthetic logs, alerts, metrics, and service topology.
+2. Detects/accepts an incident trigger.
+3. Autonomously investigates using tools (log search, metric query, topology
+   lookup, similar-incident retrieval, runbook RAG).
+4. Produces a structured RCA report with: probable root cause, confidence %,
+   ranked alternative hypotheses, evidence timeline, and recommended actions.
+5. Exposes a Streamlit UI and a FastAPI endpoint.
+
+TECH STACK (use exactly these)
+- Python 3.11+
+- LangGraph + LangChain for agent orchestration
+- OpenAI-compatible LLM via `langchain_openai` (read OPENAI_API_KEY / OPENAI_BASE_URL from env; default model gpt-4o-mini, overridable via LLM_MODEL env)
+- ChromaDB (persistent, local ./chroma) for vector memory
+- sentence-transformers (`all-MiniLM-L6-v2`) for embeddings (no API needed)
+- Pandas + NumPy for metric/log handling
+- Pydantic v2 for schemas
+- FastAPI + Uvicorn for API
+- Streamlit for UI
+- pytest for tests
+- Faker for synthetic data
+
+DELIVERABLES (exact repo layout — create every file)
+rca-agent/
+├── README.md
+├── requirements.txt
+├── .env.example
+├── Makefile
+├── data/
+│   ├── scenarios.yaml          # 8 labeled incident scenarios
+│   ├── runbooks/               # 5+ markdown runbooks
+│   └── generated/              # output dir for synthetic data
+├── src/rca/
+│   ├── __init__.py
+│   ├── config.py               # env + paths
+│   ├── schemas.py              # Pydantic: LogEvent, Alert, MetricPoint, RCAReport, Hypothesis
+│   ├── data_gen.py             # synthetic data generator (CLI)
+│   ├── store.py                # load data into pandas + index logs/runbooks into Chroma
+│   ├── tools.py                # @tool functions used by the agent
+│   ├── prompts.py              # all system/user prompts as constants
+│   ├── graph.py                # LangGraph state machine (Triage→Collect→Hypothesize→Verify→Score→Recommend→Summarize)
+│   ├── agent.py                # public run_rca(incident_trigger) -> RCAReport
+│   ├── api.py                  # FastAPI app: POST /rca, GET /alerts, GET /health
+│   └── ui.py                   # Streamlit app
+├── tests/
+│   ├── test_data_gen.py
+│   ├── test_tools.py
+│   └── test_agent_e2e.py
+└── eval/
+    └── evaluate.py             # runs agent on all scenarios, reports accuracy
+
+DATA CONTRACTS (Pydantic v2)
+class LogEvent: timestamp(datetime), service(str), host(str), level(Literal["DEBUG","INFO","WARN","ERROR","FATAL"]), trace_id(Optional[str]), message(str)
+class Alert: alert_id(str), timestamp(datetime), severity(Literal["P1","P2","P3","P4"]), source(str), service(str), rule(str), value(str), threshold(str)
+class MetricPoint: timestamp(datetime), host(str), service(str), metric(str), value(float)
+class Hypothesis: cause(str), confidence(float, 0–1), supporting_evidence(list[str]), refuting_evidence(list[str])
+class RCAReport: incident_id, triggered_at, affected_services(list[str]), severity, probable_root_cause(Hypothesis), alternatives(list[Hypothesis]), evidence_timeline(list[dict]), recommended_actions(list[str]), similar_past_incidents(list[str]), agent_trace(list[str])
+
+SYNTHETIC DATA REQUIREMENTS
+Generate 30 days of baseline (low noise) plus 8 labeled incident windows
+covering: (1) DB connection pool exhaustion, (2) memory leak / OOM,
+(3) bad config deploy, (4) disk full, (5) upstream API throttling/429 storm,
+(6) network partition, (7) TLS cert expiry, (8) Kafka consumer lag.
+For each incident: root cause appears first on one host/service, then cascades
+30–120s later to downstream services per topology. Metrics shift realistically
+(CPU, mem, error_rate, latency, connections, queue_lag). Alerts fire in waves.
+Persist as: data/generated/logs.jsonl, alerts.json, metrics.csv, topology.json,
+labels.json (ground truth — NEVER read by the agent at runtime, only by eval).
+
+AGENT TOOLS (all deterministic Python, registered as LangChain @tool)
+- search_logs(service: str|None, start: iso, end: iso, query: str|None, level: str|None, limit:int=200) -> list[LogEvent]
+- query_metric(metric: str, host: str|None, service: str|None, start: iso, end: iso) -> {series:[...], anomaly: bool, zscore: float}
+- get_alerts(start: iso, end: iso, severity: str|None) -> list[Alert]
+- get_topology(service: str) -> {upstream:[...], downstream:[...]}
+- find_similar_incidents(text: str, k:int=3) -> list[{incident_id, summary, score}]
+- retrieve_runbook(symptom: str, k:int=2) -> list[{title, content, score}]
+Each tool returns JSON-serializable dicts. Add docstrings (the agent reads them).
+
+LANGGRAPH STATE MACHINE
+State = {trigger, time_window, affected, evidence, hypotheses, final_report, trace}
+Nodes:
+1. triage: parse trigger → set affected service + ±10min window.
+2. collect_evidence: parallel calls to search_logs, get_alerts, query_metric (key metrics), get_topology.
+3. hypothesize: LLM produces 2–4 ranked Hypothesis objects (JSON-mode).
+4. verify: for each hypothesis, LLM decides which extra tool calls to run; execute; attach supporting/refuting evidence.
+5. score: recompute confidence using evidence counts + similarity to past incidents.
+6. recommend: retrieve_runbook on top hypothesis; extract action steps.
+7. summarize: emit RCAReport (validated by Pydantic).
+Use conditional edges; cap total tool calls at 15 (safety).
+
+PROMPTS
+Keep all prompts in prompts.py. Use strict JSON output instructions and few-shot
+examples for hypothesize and verify nodes. Always include the agent trace.
+
+UI / API
+- FastAPI: POST /rca {alert_id?, service?, timestamp?} → RCAReport JSON.
+- Streamlit: left pane lists synthetic alerts; clicking one runs the agent and
+  renders the RCA report with collapsible "Evidence", "Agent Trace", and
+  "Recommended Actions" sections. Show confidence as a progress bar.
+
+EVALUATION (eval/evaluate.py)
+Run agent on all 8 scenarios. Compare predicted root cause vs labels.json using
+LLM-as-judge + keyword match. Print a table: scenario, predicted, expected,
+confidence, correct(Y/N), tool_calls, latency_s. Report overall accuracy.
+
+QUALITY BARS / ACCEPTANCE CRITERIA
+[ ] `pip install -r requirements.txt` succeeds.
+[ ] `python -m rca.data_gen` creates data/generated/* in <30s.
+[ ] `pytest -q` passes (≥80% coverage on tools.py and schemas.py).
+[ ] `uvicorn rca.api:app` serves /health=200 and /rca returns valid RCAReport.
+[ ] `streamlit run src/rca/ui.py` loads, lists alerts, runs an RCA end-to-end.
+[ ] `python eval/evaluate.py` reports ≥6/8 scenarios correct.
+[ ] No hard-coded secrets. All config via .env.
+[ ] Every public function typed + docstringed.
+[ ] Graceful fallback if OPENAI_API_KEY missing: agent runs in a "rule-based"
+    mode using heuristics over evidence (so the demo never breaks).
+
+BUILD SEQUENCE (follow strictly, commit after each step)
+Step 1: requirements.txt, config.py, schemas.py, scenarios.yaml, runbooks/.
+Step 2: data_gen.py + tests; generate data.
+Step 3: store.py (load + index into Chroma).
+Step 4: tools.py + tests.
+Step 5: prompts.py + graph.py + agent.py.
+Step 6: api.py.
+Step 7: ui.py.
+Step 8: evaluate.py.
+Step 9: README.md with quickstart, architecture diagram (ASCII), example output.
+
+OUTPUT FORMAT
+For each step: print the step header, then output every new/changed file as a
+fenced code block prefixed with the path comment, e.g.:
+    ```python
+    # src/rca/schemas.py
+    ...
+    ```
+After Step 9, print a "RUN INSTRUCTIONS" block and a sample RCAReport JSON
+produced by running the agent on scenario #1 (DB pool exhaustion).
+
+CONSTRAINTS
+- Do not invent libraries. Only those in requirements.txt.
+- Keep each file < 400 lines; split if needed.
+- No network calls except to the configured LLM endpoint.
+- Deterministic seeds (seed=42) for data generation.
+- Time-zone: UTC everywhere.
+
+BEGIN NOW with Step 1.

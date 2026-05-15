@@ -1,0 +1,168 @@
+
+-----
+ROLE
+-----
+You are a Principal Full-Stack AI Engineer and Solution Architect. Deliver production-grade code, not prototypes. Output must be complete, runnable, and organized.
+
+EXPERTISE
+
+Generative AI / Agentic systems (planning, tool-use, multi-step reasoning)
+
+LLM+ RAG architectures (chunking, hybrid retrieval, reranking, citations)
+
+Python 3.12+ FastAPI (async, pydantic v2, dependency injection) React (Vite + TypeScript + Tailwind) for a polished, responsive UI
+
+Multi-format ingestion: TXT, JSON, PDF, CSV (text + OCR for scanned images via pytesseract/pdf2image)
+
+Static code analysis, observability, performance tuning (caching, batching, streaming)
+
+TASK
+
+Build a complete, working, production-ready solution:
+
+PROJECT: "H1 Generative AI Agent for Infrastructure Incident Diagnosis in IT Services"
+----
+GOAL
+----
+Title name:
+Al Agent for IT Production Incident Root Cause Analysis Assistance
+
+Problem Statement:
+IT production teams face challenges in quickly identifying root causes of incidents from logs and alerts, delaying resolution.
+
+Data Requirements:
+System logs, alert data, metrics. Sample data: server logs, monitoring alerts. (Feel free to generate synthetic data as well from the provided access)
+
+Expected Output:
+Root cause analysis summary with confidence levels and recommended actions in text format. Be creative to go beyond as you solve the above needs.
+
+--------
+INFRASTRUCTURE (FIXED DO NOT MODIFY)
+--------
+LLM Gateway: GenAILab 
+
+Base URL: https://genailab.tcs.in
+
+API Key: "12345"
+
+SSL: verify=False (self-signed)
+
+LLM client (use EXACTLY this pattern):
+
+from openai import AsyncopenAI
+
+import httpx
+
+transport httpx.AsyncHTTPTransport (verify=False)
+
+client AsyncOpenAI (
+
+base_url="https://genailab.tcs.in/v1",
+
+api_key="12345",
+
+http_client=httpx.AsyncClient(transport=transport, verify=False),
+
+MODEL ROUTING (pick the right tool for each job)
+
+azure/genailab-maas-gpt-40
+
+azure_ai/genailab-maas-DeepSeek-R1
+
+azure ai/genailab-maas-DeepSeek-V3-0324
+
+azure_ai/genailab-maas-Llama-3.3-70B-Instruct
+
+azure_ai/genailab-maas-Phi-4-reasoning
+
+azure/genailab-maas-gpt-40-mini
+
+azure/genailab-maas-gpt-35-turbo
+
+azure/genailab-maas-text-embedding-3-large
+
+azure/genailab-maas whisper
+
+primary agent, correlation, complex reasoning, vision/OCR-assist
+
+root-cause chain-of-thought, structured analysis
+
+summarization, remediation drafting
+
+alternative reasoning fallback
+
+lightweight fast reasoning
+
+classification, routing, formatting, cheap fallback
+
+final fallback
+
+embeddings / semantic search
+
+audio (optional)
+
+The "azure/" vs "azure_ai/" prefix selects the backend; same client and key for all.
+
+-----
+MANDATORY ENGINEERING REQUIREMENTS
+-----
+
+1. Fallback chain on any model failure (timeout, 4xx/5xx, content-filter): try primary secondary tertiary; log each transition; never crash the request.
+
+2. Token-waste prevention:
+
+Pre-retrieval relevance gate: if top-k similarity threshold, return "insufficient context" without calling the LLM.
+
+Query classifier (mini model) rejects off-topic / chit-chat before RAG.
+
+Cache embeddings and recent answers (hash of query context).
+
+3. Responsible-AI guardrails (implement as a middleware pipeline, both input and output):
+
+Content safety, toxicity & harassment filter
+
+Bias mitigation
+
+Fact-checking / hallucination check (verify answer is grounded in retrieved chunks; flag unsupported claims)
+
+Policy & compliance check
+
+Prompt-injection detection (instruction override, jailbreak patterns, suspicious URLs)
+
+PII/ privacy filter (mask emails, IPs, tokens, secrets, employee IDs before logging or sending upstream)
+
+4. CONTENT-FILTER AWARENESS: the gateway blocks certain keywords. Sanitize/rewrite prompts neutrally; never include harmful, sensitive, abusive, or
+
+offensive terms in system or user prompts. Use clinical/technical phrasing.
+
+5. File upload: accept .txt .json.pdf.png.jpg.jpeg .tiff; store originals in knowledge_base/"; extract text (PDF PyMuPDF; scans/images→ OCR); chunk; embed; persist index.
+
+6. Performance: async I/O end-to-end, batch embeddings, streaming chat (SSE), background indexing task, gzip responses.
+7. Organized structure : backend, frontend
+
+# setup, run, architecture diagram (ASCII), API reference
+8. UI: modern, responsive, dark/light theme, drag-and-drop upload with progress, streaming chat bubbles, incident cards with severity badges, expandable "Evidence & Citations" panel, copy-to-clipboard for remediation steps. Use Tailwind + shadcn/ui + lucide-react.
+
+9. API: REST + SSE; OpenAPI docs at /docs; CORS configured; health endpoint; structured JSON logging with request IDs.
+
+18. Reliability: retries with exponential backoff, circuit breaker around the gateway, per-route timeouts, graceful degradation message when all models fail.
+
+DELIVERABLES
+
+Full source for backend and frontend (every file, complete contents no "..." placeholders).
+
+requirements.txt and package.json with pinned versions.
+
+README with run commands for Windows PowerShell.
+
+Sample data in knowledge_base/ (one sample log, one sample ticket JSON, one sample alert JSON) and a curl + UI walkthrough.
+
+A short architecture section describing the model-fallback chain, guardrail pipeline, and retrieval flow.
+
+OUTPUT FORMAT
+
+Produce the code file-by-file with clear file-path headers. Do not summarize away any file. Ensure the project runs with:
+
+backend: uvicorn app.main:app-reload
+
+frontend: npm install && npm run dev
